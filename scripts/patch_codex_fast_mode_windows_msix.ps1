@@ -1612,14 +1612,32 @@ function Get-OrCreateSigningCertificate {
 function Trust-SigningCertificate {
   param([System.Security.Cryptography.X509Certificates.X509Certificate2]$Cert)
   $tempCert = Join-Path $env:TEMP ('codex-msix-signing-' + $Cert.Thumbprint + '.cer')
-  Export-Certificate -Cert $Cert -FilePath $tempCert -Force | Out-Null
-  Import-Certificate -FilePath $tempCert -CertStoreLocation Cert:\CurrentUser\Root | Out-Null
-  Import-Certificate -FilePath $tempCert -CertStoreLocation Cert:\CurrentUser\TrustedPeople | Out-Null
-  if (Test-IsAdministrator) {
-    Import-Certificate -FilePath $tempCert -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
-    Import-Certificate -FilePath $tempCert -CertStoreLocation Cert:\LocalMachine\TrustedPeople | Out-Null
+  try {
+    Export-Certificate -Cert $Cert -FilePath $tempCert -Force | Out-Null
+    Import-Certificate -FilePath $tempCert -CertStoreLocation Cert:\CurrentUser\Root | Out-Null
+    Import-Certificate -FilePath $tempCert -CertStoreLocation Cert:\CurrentUser\TrustedPeople | Out-Null
+    if (Test-IsAdministrator) {
+      Import-Certificate -FilePath $tempCert -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+      Import-Certificate -FilePath $tempCert -CertStoreLocation Cert:\LocalMachine\TrustedPeople | Out-Null
+    }
+  } finally {
+    Remove-Item -LiteralPath $tempCert -Force -ErrorAction SilentlyContinue
   }
-  Remove-Item -LiteralPath $tempCert -Force -ErrorAction SilentlyContinue
+
+  if ($Install) {
+    $machineRoot = Get-ChildItem Cert:\LocalMachine\Root -ErrorAction SilentlyContinue |
+      Where-Object { $_.Thumbprint -eq $Cert.Thumbprint } |
+      Select-Object -First 1
+    $machineTrustedPeople = Get-ChildItem Cert:\LocalMachine\TrustedPeople -ErrorAction SilentlyContinue |
+      Where-Object { $_.Thumbprint -eq $Cert.Thumbprint } |
+      Select-Object -First 1
+    if (-not $machineRoot -or -not $machineTrustedPeople) {
+      if (-not (Test-IsAdministrator)) {
+        Fail "install requires the MSIX signing certificate in LocalMachine Root and TrustedPeople. Re-run from an elevated PowerShell before package removal. Missing certificate thumbprint: $($Cert.Thumbprint)"
+      }
+      Fail "failed to trust MSIX signing certificate in LocalMachine Root and TrustedPeople: $($Cert.Thumbprint)"
+    }
+  }
 }
 
 function Invoke-MakeAppxPack {
